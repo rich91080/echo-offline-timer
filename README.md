@@ -14,7 +14,7 @@ go vet ./...
 CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 GOFLAGS=-buildvcs=false go build -trimpath -o ../../dist/echo-offline-timer-arm ./cmd/echo-offline-timer
 ```
 
-The workflow's manual-dispatch path uploads **unsigned** build artifacts only. [Manual CI run 49707112188](https://github.com/rich91080/echo-offline-timer/actions/runs/49707112188) passed tests, vet and the static ARM build; the downloaded binary and `addon.json` matched the reviewed host build and source, and `SHA256SUMS` verified. A pushed `v*` tag would publish CI-built release assets. No tag, release, signed catalog entry or add-on installation exists yet; verify any future release independently before a catalog request.
+The workflow's manual-dispatch path uploads **unsigned** build artifacts only. [Manual CI run 49707112188](https://github.com/rich91080/echo-offline-timer/actions/runs/49707112188) passed tests, vet and the static ARM build; the downloaded binary and `addon.json` matched the reviewed host build and source, and `SHA256SUMS` verified. The [`v0.2.0` release](https://github.com/rich91080/echo-offline-timer/releases/tag/v0.2.0) was built and published by [tag-triggered CI run 49709173723](https://github.com/rich91080/echo-offline-timer/actions/runs/49709173723); the published ARM binary, manifest and checksums were downloaded and verified against the reviewed build. The release is unsigned by the TECHO5 maintainer and **not** a catalog listing or an on-device test. Do not install it by copying its binary or mistake it for the complete Project ECHO companion.
 
 ## Permissions and limits
 
