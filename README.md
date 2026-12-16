@@ -14,7 +14,7 @@ go vet ./...
 CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 GOFLAGS=-buildvcs=false go build -trimpath -o ../../dist/echo-offline-timer-arm ./cmd/echo-offline-timer
 ```
 
-The workflow's manual-dispatch path uploads **unsigned** build artifacts only. A pushed `v*` tag proposes CI-built release assets, but no repo, tag, workflow run, release, catalog entry or add-on installation has been published or approved. Review the workflow and verify any actual CI/release independently before a catalog request.
+The workflow's manual-dispatch path uploads **unsigned** build artifacts only. [Manual CI run 49707112188](https://github.com/rich91080/echo-offline-timer/actions/runs/49707112188) passed tests, vet and the static ARM build; the downloaded binary and `addon.json` matched the reviewed host build and source, and `SHA256SUMS` verified. A pushed `v*` tag would publish CI-built release assets. No tag, release, signed catalog entry or add-on installation exists yet; verify any future release independently before a catalog request.
 
 ## Permissions and limits
 
