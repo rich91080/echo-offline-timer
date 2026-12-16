@@ -1,0 +1,59 @@
+name: Build and publish Echo Offline Timer release assets
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+permissions:
+  contents: write
+jobs:
+  build-arm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout candidate source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout pinned TECHO5 source
+        uses: actions/checkout@v4
+        with:
+          repository: HuskerMinion/techo5
+          ref: 5f3afbb9ba187f0a36eda3fb9ac4ae98b82bf205
+          path: .tools/techo5-v1.6.76
+          persist-credentials: false
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Test, vet, build and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p 'test_release_workflow.py'
+          cd src/echoaddon
+          go test -count=1 ./...
+          go vet ./...
+          mkdir -p ../../dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 GOFLAGS=-buildvcs=false go build -trimpath -o ../../dist/echo-offline-timer-arm ./cmd/echo-offline-timer
+          cp addon.json ../../dist/addon.json
+          cd ../../dist
+          sha256sum echo-offline-timer-arm addon.json > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          file echo-offline-timer-arm
+      - name: Upload unsigned build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: echo-offline-timer-unsigned-arm
+          path: |
+            dist/echo-offline-timer-arm
+            dist/addon.json
+            dist/SHA256SUMS
+      - name: Publish CI-built release assets on a pushed tag only
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" dist/echo-offline-timer-arm dist/addon.json dist/SHA256SUMS --verify-tag --title "$GITHUB_REF_NAME" --notes 'Unsigned CI-built add-on assets. No TECHO5 catalog entry or device installation is implied.'
