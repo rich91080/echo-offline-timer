@@ -162,11 +162,19 @@ func TestRunExercisesProtocolAndShowsTouchResult(t *testing.T) {
 		t.Fatalf("timer.start = %+v", d.timer)
 	}
 	var texts []string
-	for _, block := range d.scenes[1].Scene.Children {
+	var collect func(addonapi.Block)
+	collect = func(block addonapi.Block) {
 		if block.Type == addonapi.BlockText {
 			texts = append(texts, block.Text)
 		}
+		for _, child := range block.Children {
+			collect(child)
+		}
+		for _, slot := range block.Slots {
+			collect(slot.Block)
+		}
 	}
+	collect(d.scenes[1].Scene)
 	if !strings.Contains(strings.Join(texts, "\n"), "Timer set for 1 minute.") {
 		t.Fatalf("feedback page texts = %v", texts)
 	}

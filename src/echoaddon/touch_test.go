@@ -14,7 +14,7 @@ func TestLocalTimerPageIsValidOnCheckers(t *testing.T) {
 	if err := addonapi.ValidScene(addonapi.OnPage, page, nil); err != nil {
 		t.Fatalf("invalid page: %v", err)
 	}
-	if page.Type != addonapi.BlockColumn || len(page.Children) < 2 || page.Children[1].ID != "timer_1m" {
+	if page.Type != addonapi.BlockCanvas || len(page.Slots) < 2 || page.Slots[0].ID != "timer_1m" {
 		t.Fatalf("no local one-minute touch target: %+v", page)
 	}
 }
@@ -37,7 +37,7 @@ func TestRunLocalTouchStartsTimer(t *testing.T) {
 	if err := RunLocal(context.Background(), other, screens, timer); err != nil || timer.calls != 1 || timer.duration != 5*time.Minute {
 		t.Fatalf("local event failed: err=%v timer=%+v", err, timer)
 	}
-	if got := timer.scenes[0].Children[len(timer.scenes[0].Children)-1].Text; got != "Timer set for 5 minutes." {
+	if got := sceneTextByID(timer.scenes[0], "status"); got != "Timer set for 5 minutes." {
 		t.Fatalf("success feedback = %q", got)
 	}
 }
@@ -50,7 +50,7 @@ func TestLocalTimerFailureShowsVisibleFeedback(t *testing.T) {
 	if err := RunLocal(context.Background(), nil, screens, timer); err != nil {
 		t.Fatalf("transient timer failure stopped event loop: %v", err)
 	}
-	if len(timer.scenes) != 1 || timer.scenes[0].Children[len(timer.scenes[0].Children)-1].Text != "Timer unavailable." {
+	if len(timer.scenes) != 1 || sceneTextByID(timer.scenes[0], "status") != "Timer unavailable." {
 		t.Fatalf("timer failure feedback missing: %+v", timer.scenes)
 	}
 }
@@ -74,10 +74,10 @@ func TestRunLocalContinuesAfterTransientTimerFailure(t *testing.T) {
 	if len(timer.scenes) != 2 {
 		t.Fatalf("feedback scene count = %d, want 2", len(timer.scenes))
 	}
-	if got := timer.scenes[0].Children[len(timer.scenes[0].Children)-1].Text; got != "Timer unavailable." {
+	if got := sceneTextByID(timer.scenes[0], "status"); got != "Timer unavailable." {
 		t.Fatalf("failure feedback = %q", got)
 	}
-	if got := timer.scenes[1].Children[len(timer.scenes[1].Children)-1].Text; got != "Timer set for 5 minutes." {
+	if got := sceneTextByID(timer.scenes[1], "status"); got != "Timer set for 5 minutes." {
 		t.Fatalf("success feedback = %q", got)
 	}
 }
@@ -102,7 +102,7 @@ func TestInvalidTouchShowsVisibleFeedback(t *testing.T) {
 	if err := RunLocal(context.Background(), nil, screens, timer); err != nil {
 		t.Fatalf("invalid touch stopped the loop: %v", err)
 	}
-	if timer.calls != 0 || len(timer.scenes) != 1 || timer.scenes[0].Children[len(timer.scenes[0].Children)-1].Text != "Invalid timer command." {
+	if timer.calls != 0 || len(timer.scenes) != 1 || sceneTextByID(timer.scenes[0], "status") != "Invalid timer command." {
 		t.Fatalf("invalid touch feedback or timer call wrong: timer=%+v", timer)
 	}
 }

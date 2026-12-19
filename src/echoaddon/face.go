@@ -10,21 +10,33 @@ import (
 
 const faceRequestTimeout = 5 * time.Second
 
+var (
+	faceBlinkInterval = 10 * time.Second
+	faceBlinkDuration = 300 * time.Millisecond
+)
+
 // FaceRuntime is the daemon-backed surface needed by the integrated face and timer page.
 type FaceRuntime interface {
 	TimerStarter
 	SceneSetter
+	ImagePutter
 	FaceStatus(context.Context) (addonapi.FaceStatus, error)
 	VoiceStatus(context.Context) (addonapi.VoiceEvent, error)
 	Done() <-chan struct{}
 	Err() error
 }
 
+// ImagePutter is the pinned TECHO5 image.put operation used by the face background.
+type ImagePutter interface {
+	PutImage(context.Context, string, []byte) (addonapi.ImageBudget, error)
+}
+
 type faceState struct {
-	shown      bool
-	unchosen   bool
-	voice      string
-	feedback   string
+	shown       bool
+	unchosen    bool
+	blinkClosed bool
+	voice       string
+	feedback    string
 }
 
 // RunFace renders the owner-selected face, handles local timer touches, and follows voice phases.
@@ -44,15 +56,42 @@ func RunFace(ctx context.Context, runtime FaceRuntime, events <-chan addonapi.Ev
 	}
 
 	state := faceState{
-		shown:      face.Chosen && face.Shown,
-		unchosen:   !face.Chosen,
-		voice:      safeVoiceState(currentVoice.State),
+		shown:    face.Chosen && face.Shown,
+		unchosen: !face.Chosen,
+		voice:    safeVoiceState(currentVoice.State),
+	}
+	if err := putFaceImages(ctx, runtime); err != nil {
+		return err
 	}
 	// Publish the drawer page even when the owner has not selected this as
 	// their home face; otherwise they cannot use its touch timer controls.
 	if err := publishPage(ctx, runtime, state); err != nil {
 		return err
 	}
+	var blinkTimer *time.Timer
+	var blinkC <-chan time.Time
+	stopBlink := func() {
+		if blinkTimer == nil {
+			return
+		}
+		if !blinkTimer.Stop() {
+			select {
+			case <-blinkTimer.C:
+			default:
+			}
+		}
+		blinkTimer = nil
+		blinkC = nil
+	}
+	armBlink := func(delay time.Duration) {
+		stopBlink()
+		blinkTimer = time.NewTimer(delay)
+		blinkC = blinkTimer.C
+	}
+	if state.shown {
+		armBlink(faceBlinkInterval)
+	}
+	defer stopBlink()
 
 	for events != nil || screen != nil || voice != nil {
 		// face.state is on the general event stream while voice and screen have
@@ -70,6 +109,13 @@ func RunFace(ctx context.Context, runtime FaceRuntime, events <-chan addonapi.Ev
 					}
 					if err := handleFaceEvent(ctx, runtime, &state, event); err != nil {
 						return err
+					}
+					if event.Event == addonapi.EventFaceState {
+						if state.shown {
+							armBlink(faceBlinkInterval)
+						} else {
+							stopBlink()
+						}
 					}
 				default:
 					break drainEvents
@@ -89,6 +135,29 @@ func RunFace(ctx context.Context, runtime FaceRuntime, events <-chan addonapi.Ev
 			return ctx.Err()
 		case <-runtime.Done():
 			return runtimeConnectionError(runtime)
+		case <-blinkC:
+			// face.state can lag a real preemption. Never draw an unsolicited
+			// blink from cached status while the clock/face is hidden.
+			face, err := runtimeFaceStatus(ctx, runtime)
+			if err != nil {
+				return err
+			}
+			state.shown = face.Chosen && face.Shown
+			state.unchosen = !face.Chosen
+			if !state.shown {
+				state.blinkClosed = false
+				stopBlink()
+				continue
+			}
+			state.blinkClosed = !state.blinkClosed
+			if err := renderFace(ctx, runtime, state); err != nil {
+				return err
+			}
+			if state.blinkClosed {
+				armBlink(faceBlinkDuration)
+			} else {
+				armBlink(faceBlinkInterval)
+			}
 		case event, ok := <-events:
 			if !ok {
 				events = nil
@@ -96,6 +165,13 @@ func RunFace(ctx context.Context, runtime FaceRuntime, events <-chan addonapi.Ev
 			}
 			if err := handleFaceEvent(ctx, runtime, &state, event); err != nil {
 				return err
+			}
+			if event.Event == addonapi.EventFaceState {
+				if state.shown {
+					armBlink(faceBlinkInterval)
+				} else {
+					stopBlink()
+				}
 			}
 		case event, ok := <-screen:
 			if !ok {
@@ -138,6 +214,7 @@ func handleFaceEvent(ctx context.Context, runtime FaceRuntime, state *faceState,
 	if !status.Shown {
 		state.shown = false
 		state.unchosen = !status.Chosen
+		state.blinkClosed = false
 		return nil
 	}
 
@@ -150,6 +227,7 @@ func handleFaceEvent(ctx context.Context, runtime FaceRuntime, state *faceState,
 	state.shown = face.Chosen && face.Shown
 	state.unchosen = !face.Chosen
 	if !state.shown {
+		state.blinkClosed = false
 		return nil
 	}
 	currentVoice, err := runtimeVoiceStatus(ctx, runtime)
@@ -158,7 +236,8 @@ func handleFaceEvent(ctx context.Context, runtime FaceRuntime, state *faceState,
 	}
 	state.voice = safeVoiceState(currentVoice.State)
 	state.feedback = ""
-	return renderFace(ctx, runtime, *state)
+	state.blinkClosed = false
+	return renderFaceWithAuthoritativeStatus(ctx, runtime, state)
 }
 
 func handleVoiceEvent(ctx context.Context, runtime FaceRuntime, state *faceState, _ addonapi.VoiceEvent) error {
@@ -183,6 +262,19 @@ func handleVoiceEvent(ctx context.Context, runtime FaceRuntime, state *faceState
 		return nil
 	}
 	state.voice = next
+	return renderFaceWithAuthoritativeStatus(ctx, runtime, state)
+}
+
+func renderFaceWithAuthoritativeStatus(ctx context.Context, runtime FaceRuntime, state *faceState) error {
+	face, err := runtimeFaceStatus(ctx, runtime)
+	if err != nil {
+		return err
+	}
+	state.shown = face.Chosen && face.Shown
+	state.unchosen = !face.Chosen
+	if !state.shown {
+		state.blinkClosed = false
+	}
 	return renderFace(ctx, runtime, *state)
 }
 
@@ -196,7 +288,21 @@ func renderFace(ctx context.Context, runtime FaceRuntime, state faceState) error
 func publishPage(ctx context.Context, runtime FaceRuntime, state faceState) error {
 	request, cancel := context.WithTimeout(ctx, faceRequestTimeout)
 	defer cancel()
-	return runtime.SetScene(request, addonapi.OnPage, facePage(state.voice, state.feedback))
+	return runtime.SetScene(request, addonapi.OnPage, facePageWithImage(faceImageForState(state), state.voice, state.feedback))
+}
+
+func putFaceImages(ctx context.Context, runtime FaceRuntime) error {
+	if err := putImage(ctx, runtime, faceImageName, faceBackgroundPNG); err != nil {
+		return err
+	}
+	return putImage(ctx, runtime, faceEyesClosedName, faceEyesClosedPNG)
+}
+
+func putImage(ctx context.Context, runtime FaceRuntime, name string, image []byte) error {
+	request, cancel := context.WithTimeout(ctx, faceRequestTimeout)
+	defer cancel()
+	_, err := runtime.PutImage(request, name, image)
+	return err
 }
 
 func runtimeFaceStatus(ctx context.Context, runtime FaceRuntime) (addonapi.FaceStatus, error) {
@@ -241,14 +347,26 @@ func voiceLabel(state string) string {
 }
 
 func facePage(voiceState, feedback string) addonapi.Block {
-	children := []addonapi.Block{
-		{Type: addonapi.BlockText, Text: "Echo timers", Size: addonapi.SizeTitle},
-		{Type: addonapi.BlockButton, ID: "timer_1m", Label: "1 minute"},
-		{Type: addonapi.BlockButton, ID: "timer_5m", Label: "5 minutes"},
-		{Type: addonapi.BlockText, ID: "voice_status", Text: voiceLabel(voiceState), Size: addonapi.SizeBody},
+	return facePageWithImage(faceImageName, voiceState, feedback)
+}
+
+func facePageWithImage(imageName, voiceState, feedback string) addonapi.Block {
+	slots := []addonapi.Slot{
+		addonapi.CanvasSlot("timer_1m", 0.29, 0.78, 0.18, 0.12, addonapi.Button("timer_1m", "1 minute", "mdi:timer")),
+		addonapi.CanvasSlot("timer_5m", 0.53, 0.78, 0.18, 0.12, addonapi.Button("timer_5m", "5 minutes", "mdi:timer")),
+		addonapi.CanvasSlot("voice_status", 0.39, 0.61, 0.22, 0.08, addonapi.Block{Type: addonapi.BlockText, ID: "voice_status", Text: voiceLabel(voiceState), Size: addonapi.SizeBody, Align: "center"}, "#7be7fa"),
 	}
 	if feedback != "" {
-		children = append(children, addonapi.Block{Type: addonapi.BlockText, ID: "status", Text: feedback, Size: addonapi.SizeBody})
+		slots = append(slots, addonapi.CanvasSlot("status", 0.32, 0.69, 0.36, 0.06, addonapi.Block{Type: addonapi.BlockText, ID: "status", Text: feedback, Size: addonapi.SizeSmall, Align: "center"}, "#a4becb"))
 	}
-	return addonapi.Block{Type: addonapi.BlockColumn, Spacing: "normal", Children: children}
+	page := addonapi.Canvas(imageName, "inter", slots...)
+	page.ID = "face_canvas"
+	return page
+}
+
+func faceImageForState(state faceState) string {
+	if state.blinkClosed {
+		return faceEyesClosedName
+	}
+	return faceImageName
 }

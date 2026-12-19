@@ -21,6 +21,7 @@ type combinedDaemon struct {
 
 	scenes []addonapi.SceneSet
 	timer  addonapi.TimerStart
+	images []addonapi.ImagePut
 
 	capabilities      []string
 	faceStatusCalls   int
@@ -152,6 +153,15 @@ func (d *combinedDaemon) serve() error {
 					return err
 				}
 			}
+		case addonapi.OpImagePut:
+			var image addonapi.ImagePut
+			if err := addonapi.Unmarshal(request.Args, &image); err != nil {
+				return err
+			}
+			d.images = append(d.images, image)
+			if err := d.reply(conn, request, addonapi.ImageBudget{Used: len(image.Data), Budget: addonapi.MaxImageBudget}); err != nil {
+				return err
+			}
 		case addonapi.OpTimerStart:
 			if err := addonapi.Unmarshal(request.Args, &d.timer); err != nil {
 				return err
@@ -232,21 +242,33 @@ func sceneWords(scene addonapi.SceneSet) string {
 		for _, child := range block.Children {
 			walk(child)
 		}
+		for _, slot := range block.Slots {
+			walk(slot.Block)
+		}
 	}
 	walk(scene.Scene)
 	return strings.Join(words, " ")
 }
 
 func hasButton(scene addonapi.SceneSet, id string) bool {
-	if scene.Scene.ID == id && scene.Scene.Type == addonapi.BlockButton {
-		return true
-	}
-	for _, child := range scene.Scene.Children {
-		if child.Type == addonapi.BlockButton && child.ID == id {
+	var found func(addonapi.Block) bool
+	found = func(block addonapi.Block) bool {
+		if block.Type == addonapi.BlockButton && block.ID == id {
 			return true
 		}
+		for _, child := range block.Children {
+			if found(child) {
+				return true
+			}
+		}
+		for _, slot := range block.Slots {
+			if found(slot.Block) {
+				return true
+			}
+		}
+		return false
 	}
-	return false
+	return found(scene.Scene)
 }
 
 func TestCombinedFaceTimerVoiceFlowUsesOnlyPhaseAndSurvivesPreemption(t *testing.T) {
@@ -267,6 +289,15 @@ func TestCombinedFaceTimerVoiceFlowUsesOnlyPhaseAndSurvivesPreemption(t *testing
 	}
 	if d.capabilities == nil {
 		t.Fatal("fake daemon did not define capabilities")
+	}
+	if len(d.images) != 2 || d.images[0].Name == "" || len(d.images[0].Data) == 0 || d.images[1].Name == "" || len(d.images[1].Data) == 0 {
+		t.Fatalf("face image uploads = %d, want one open and one closed image.put", len(d.images))
+	}
+	if d.images[0].Name != "face_bg" || d.images[1].Name != "face_eyes_closed" {
+		t.Fatalf("face image upload names = %q, %q", d.images[0].Name, d.images[1].Name)
+	}
+	if d.scenes[0].Scene.Type != addonapi.BlockCanvas || d.scenes[0].Scene.Image != d.images[0].Name {
+		t.Fatalf("initial face scene = %+v, image.put = %q", d.scenes[0].Scene, d.images[0].Name)
 	}
 	if !d.initialEventsSent {
 		t.Fatal("fake daemon did not send early touch and voice events")

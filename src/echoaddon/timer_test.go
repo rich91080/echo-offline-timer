@@ -10,14 +10,17 @@ import (
 )
 
 type recordingTimer struct {
-	calls    int
-	name     string
-	duration time.Duration
-	id       string
-	err      error
-	errs     []error
-	sceneErr error
-	scenes   []addonapi.Block
+	calls        int
+	name         string
+	duration     time.Duration
+	id           string
+	err          error
+	errs         []error
+	sceneErr     error
+	scenes       []addonapi.Block
+	images       []string
+	ops          []string
+	sceneSignals chan addonapi.Block
 }
 
 func (r *recordingTimer) StartTimer(_ context.Context, name string, duration time.Duration) (string, error) {
@@ -39,7 +42,17 @@ func (r *recordingTimer) SetScene(_ context.Context, on string, scene addonapi.B
 		return errors.New("unexpected scene target")
 	}
 	r.scenes = append(r.scenes, scene)
+	r.ops = append(r.ops, "scene.set")
+	if r.sceneSignals != nil {
+		r.sceneSignals <- scene
+	}
 	return nil
+}
+
+func (r *recordingTimer) PutImage(_ context.Context, name string, _ []byte) (addonapi.ImageBudget, error) {
+	r.images = append(r.images, name)
+	r.ops = append(r.ops, "image.put")
+	return addonapi.ImageBudget{Used: 1, Budget: addonapi.MaxImageBudget}, nil
 }
 
 func TestMissingTimerClientFailsClosed(t *testing.T) {

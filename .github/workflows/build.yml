@@ -56,4 +56,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" dist/echo-offline-timer-arm dist/addon.json dist/SHA256SUMS --verify-tag --title "$GITHUB_REF_NAME" --notes 'Unsigned CI-built add-on assets. No TECHO5 catalog entry or device installation is implied.'
+          python3 tests/check_release_tag.py "$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" dist/echo-offline-timer-arm dist/addon.json dist/SHA256SUMS --verify-tag --title "$GITHUB_REF_NAME" --notes 'Unsigned CI-built add-on assets. Publication alone does not imply a TECHO5 catalog listing or device installation.'

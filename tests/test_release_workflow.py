@@ -1,6 +1,8 @@
 """Host-only checks for the public add-on release workflow."""
 from pathlib import Path
 import re
+import subprocess
+import sys
 import unittest
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "build.yml"
@@ -24,6 +26,18 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertRegex(text, r"(?m)^  workflow_dispatch:\s*$")
         self.assertEqual(len(re.findall(r"gh release create", text)), 1)
         self.assertIn("github.ref_type == 'tag'", text)
+
+    def test_release_tag_matches_manifest_before_publish(self):
+        root = WORKFLOW.parents[2]
+        validator = root / "tests" / "check_release_tag.py"
+        ok = subprocess.run([sys.executable, str(validator), "v0.3.0"], cwd=root, capture_output=True)
+        bad = subprocess.run([sys.executable, str(validator), "v0.2.0"], cwd=root, capture_output=True)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertNotEqual(bad.returncode, 0)
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn('python3 tests/check_release_tag.py "$GITHUB_REF_NAME"', text)
+        self.assertLess(text.index('python3 tests/check_release_tag.py "$GITHUB_REF_NAME"'), text.index('gh release create'))
+
 
 
 if __name__ == "__main__":
