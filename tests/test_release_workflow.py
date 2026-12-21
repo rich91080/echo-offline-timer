@@ -1,4 +1,5 @@
 """Host-only checks for the public add-on release workflow."""
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -30,8 +31,11 @@ class ReleaseWorkflowTest(unittest.TestCase):
     def test_release_tag_matches_manifest_before_publish(self):
         root = WORKFLOW.parents[2]
         validator = root / "tests" / "check_release_tag.py"
-        ok = subprocess.run([sys.executable, str(validator), "v0.3.0"], cwd=root, capture_output=True)
-        bad = subprocess.run([sys.executable, str(validator), "v0.2.0"], cwd=root, capture_output=True)
+        manifest = json.loads((root / "src" / "echoaddon" / "addon.json").read_text(encoding="utf-8"))
+        version = manifest["version"]
+        major, minor, patch = map(int, version.split("."))
+        ok = subprocess.run([sys.executable, str(validator), f"v{version}"], cwd=root, capture_output=True)
+        bad = subprocess.run([sys.executable, str(validator), f"v{major}.{minor}.{patch + 1}"], cwd=root, capture_output=True)
         self.assertEqual(ok.returncode, 0, ok.stderr)
         self.assertNotEqual(bad.returncode, 0)
         text = WORKFLOW.read_text(encoding="utf-8")
